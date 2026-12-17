@@ -1,0 +1,53 @@
+name: Controlled Linux build validation
+on:
+  push:
+    branches:
+      - validation/linux-build-20261217
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: xtool-linux-validation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  linux-validation:
+    if: github.ref == 'refs/heads/validation/linux-build-20261217'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Environment
+        run: |
+          mkdir -p validation-logs
+          {
+            git rev-parse HEAD
+            uname -a
+            docker version
+            df -h
+            free -h
+          } 2>&1 | tee validation-logs/01-environment.log
+      - name: Build upstream development image
+        run: |
+          set -o pipefail
+          docker build --target dev -t xtool-validation:local . 2>&1 | tee validation-logs/02-image.log
+      - name: Compile CLI
+        run: |
+          set -o pipefail
+          docker run --rm -e XTL_CI=1 -v "$PWD:/xtool" -w /xtool xtool-validation:local bash -ec 'swift --version; swift build --product xtool' 2>&1 | tee validation-logs/03-compile.log
+      - name: CLI smoke test
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD:/xtool" -w /xtool xtool-validation:local bash -ec '.build/debug/xtool --help' 2>&1 | tee validation-logs/04-smoke.log
+      - name: Swift unit tests
+        run: |
+          set -o pipefail
+          docker run --rm -e XTL_CI=1 -v "$PWD:/xtool" -w /xtool xtool-validation:local swift test 2>&1 | tee validation-logs/05-tests.log
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xtool-linux-validation-logs
+          path: validation-logs/
+          retention-days: 3
